@@ -29,8 +29,10 @@ GitHub Pages. It runs on demand, daily, and when a plugin repository sends the `
    `<name>-pcm.zip.pcm.json` (`tools/make_pcm_repository.py entry ZIP URL OUT.json` in GroundTruth) to every release.
    The entry is `{"package": {...metadata without versions}, "version": {...with download_url, download_sha256,
    download_size, install_size}}`; the zip holds `metadata.json` and `resources/icon.png`.
-2. Add one line `owner/repo` to `sources.txt` (optionally followed by a package identifier: only releases with that
-   identifier are used). Package identifiers must be unique across the repositories; a duplicate fails the build.
+2. Add one line `owner/repo` to `sources.txt`, optionally followed, in either order, by a package identifier (only
+   releases with that identifier are used) and `keep=N` (N >= 1: KiCad lists only the N newest versions; the GitHub
+   releases are not touched; without it all versions are listed). Example:
+   `owner/repo io.example.plugin keep=1`. Package identifiers must be unique across the repositories; a duplicate fails the build.
 3. Optional, for an immediate rebuild after a release: in the plugin repository add the secret
    `PLUGINS_DISPATCH_TOKEN`, a fine-grained personal access token with repository access to
    `afkiwers/kicad-plugins` only and the permission **Contents: Read and write** (GitHub lists

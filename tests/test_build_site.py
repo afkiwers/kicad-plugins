@@ -5,6 +5,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import shutil
+import subprocess
 import sys
 import zipfile
 from datetime import UTC, datetime
@@ -185,3 +187,90 @@ def test_entry_in_groundtruth_format_is_accepted(tmp_path):
     pk = json.loads(files["packages.json"])["packages"][0]
     assert pk["identifier"] == "io.example.gt" and pk["versions"][0]["version"] == "3.4.5"
     assert pk["versions"][0]["download_url"] == "https://example.org/gt-pcm.zip"
+
+
+def keep_source(tmp_path, keep_text=None):
+    """One source folder with versions 1.0.0 to 1.3.0 (written out of order), optionally with a keep.txt."""
+    write_source(tmp_path, "a", [make_entry("io.example.one", v) for v in ("1.1.0", "1.3.0", "1.0.0", "1.2.0")])
+    if keep_text is not None:
+        (tmp_path / "a" / "keep.txt").write_text(keep_text)
+
+
+def versions_of(found) -> list[str]:
+    """The version numbers of the first package in collect()'s result, in order."""
+    return [v["version"] for v in found[0][0]["versions"]]
+
+
+@pytest.mark.parametrize("keep,expected", [
+    ("1\n", ["1.3.0"]),
+    ("2\n", ["1.3.0", "1.2.0"]),
+    ("10\n", ["1.3.0", "1.2.0", "1.1.0", "1.0.0"]),
+    (None, ["1.3.0", "1.2.0", "1.1.0", "1.0.0"]),
+])
+def test_keep_txt_trims_to_newest(tmp_path, keep, expected):
+    """keep.txt keeps the N newest versions (newest first); none, or more than there are, keeps all."""
+    keep_source(tmp_path, keep)
+    assert versions_of(bs.collect(tmp_path)) == expected
+
+
+def test_keep_argument_is_default_and_keep_txt_wins(tmp_path):
+    """collect(keep=N) applies to folders without keep.txt; a folder's keep.txt overrides it."""
+    keep_source(tmp_path)
+    assert versions_of(bs.collect(tmp_path, keep=2)) == ["1.3.0", "1.2.0"]
+    (tmp_path / "a" / "keep.txt").write_text("1")
+    assert versions_of(bs.collect(tmp_path, keep=3)) == ["1.3.0"]
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "abc", "", "1.5"])
+def test_invalid_keep_fails(tmp_path, bad):
+    """A keep.txt that is not a whole number >= 1 stops the build with a message naming it."""
+    keep_source(tmp_path, bad)
+    with pytest.raises(bs.SiteError, match="keep"):
+        bs.collect(tmp_path)
+
+
+@pytest.mark.parametrize("bad", ["0", "-2", "x"])
+def test_cli_invalid_keep_fails(sources, tmp_path, bad, capsys):
+    """--keep with an invalid value exits with a clear message; a valid one trims the published packages."""
+    with pytest.raises(SystemExit):
+        bs.main(["site", str(sources), URL, str(tmp_path / "o"), "--keep", bad])
+    assert "--keep" in capsys.readouterr().err
+
+
+def test_cli_keep_limits_packages_json(sources, tmp_path):
+    """--keep 1 leaves one version per package in packages.json."""
+    out = tmp_path / "o"
+    assert bs.main(["site", str(sources), URL, str(out), "--keep", "1"]) == 0
+    pkgs = json.loads((out / "packages.json").read_text())["packages"]
+    assert [[v["version"] for v in p["versions"]] for p in pkgs] == [["1.10.0"], ["0.2.0"]]
+
+
+def find_bash() -> str | None:
+    """A bash that reads Windows paths (Git's, not WSL's): the first candidate that can source parse_source.sh."""
+    candidates = [shutil.which("bash"), r"C:\Program Files\Git\bin\bash.exe", "/bin/bash"]
+    for exe in filter(None, candidates):
+        try:
+            r = subprocess.run([exe, "-c", ". ./parse_source.sh; parse_source_tokens a keep=1; echo $ident$keep"],
+                               capture_output=True, text=True, cwd=Path(bs.__file__).parent, timeout=30)
+        except OSError:
+            continue
+        if r.stdout.strip() == "a1":
+            return exe
+    return None
+
+
+@pytest.mark.skipif(find_bash() is None, reason="needs bash")
+@pytest.mark.parametrize("tokens,ident,keep", [
+    ("io.example.one keep=1", "io.example.one", "1"),
+    ("keep=2 io.example.one", "io.example.one", "2"),
+    ("keep=3", "", "3"),
+    ("io.example.one", "io.example.one", ""),
+    ("", "", ""),
+])
+def test_workflow_token_parsing(tokens, ident, keep):
+    """tools/parse_source.sh (used by the workflow) reads identifier and keep=N in either order; keep= is no identifier."""
+    # relative path from the tools folder: also right for a bash (WSL) that does not read Windows paths
+    cmd = f'. ./parse_source.sh; parse_source_tokens {tokens}; echo "[$ident][$keep]"'
+    out = subprocess.run([find_bash(), "-c", cmd], capture_output=True, text=True, check=True,
+                         cwd=Path(bs.__file__).parent).stdout.strip()
+    assert out == f"[{ident}][{keep}]"

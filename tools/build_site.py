@@ -1,6 +1,7 @@
 """Builds one KiCad Plugin and Content Manager (PCM) repository for several plugins, from their GitHub releases.
 
-    python tools/build_site.py site SOURCES_DIR BASE_URL OUT_DIR [--name NAME]
+    python tools/build_site.py site SOURCES_DIR BASE_URL OUT_DIR [--name NAME] [--keep N]
+        # A source folder's keep.txt (N) or else --keep N lists only the N newest versions of each package.
         # SOURCES_DIR has one subfolder per plugin repository, holding that repository's release entries
         # (*.pcm.json, one per release, written by the plugin's release workflow) and optionally its newest package
         # zip (*.zip, only for resources/icon.png). OUT_DIR gets repository.json, packages.json, resources.zip,
@@ -84,9 +85,31 @@ def group_packages(entries: list[dict]) -> dict:
     return package
 
 
-def collect(sources_dir: Path, warn=print) -> list[tuple[dict, Path | None]]:
+def parse_keep(value, where: str = "keep") -> int:
+    """The number of newest versions to keep, from an int or text such as "2": a whole number >= 1.
+    Raises SiteError naming `where` otherwise."""
+    try:
+        n = int(str(value).strip())
+    except ValueError:
+        raise SiteError(f"{where}: {str(value).strip()!r} is not a whole number (keep=N needs N >= 1)") from None
+    if n < 1:
+        raise SiteError(f"{where}: keep must be at least 1, not {n}")
+    return n
+
+
+def _keep_arg(text: str) -> int:
+    """argparse type for --keep: parse_keep, with a SiteError turned into an argparse error message."""
+    try:
+        return parse_keep(text, "--keep")
+    except SiteError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def collect(sources_dir: Path, warn=print, keep: int | None = None) -> list[tuple[dict, Path | None]]:
     """[(package object, newest package zip or None)] for every source folder with entries, sorted by identifier.
-    A folder's identifier.txt (optional) limits it to that package identifier.
+    A folder's identifier.txt (optional) limits it to that package identifier. A folder's keep.txt (optional, one
+    whole number >= 1) limits each package to that many newest versions; `keep` is the default for folders without
+    one (None: all versions).
     A folder without entries is skipped with a warning; one identifier in two folders is an error."""
     result, owner = [], {}
     for folder in sorted(p for p in sources_dir.iterdir() if p.is_dir()):
@@ -103,12 +126,18 @@ def collect(sources_dir: Path, warn=print) -> list[tuple[dict, Path | None]]:
                 warn(f"warning: {f.name}: identifier {e['package']['identifier']!r} is not {wanted!r}, skipped")
                 continue
             by_id.setdefault(e["package"]["identifier"], []).append(e)
+        keep_file = folder / "keep.txt"
+        n_keep = (parse_keep(keep_file.read_text(encoding="utf-8"), f"{folder.name}/keep.txt")
+                  if keep_file.is_file() else keep)
         zips = sorted(folder.glob("*.zip"))
         for ident, entries in by_id.items():
             if ident in owner:
                 raise SiteError(f"duplicate package identifier {ident!r} in {owner[ident]} and {folder.name}")
             owner[ident] = folder.name
-            result.append((group_packages(entries), zips[-1] if zips else None))
+            package = group_packages(entries)
+            if n_keep is not None:      # versions are newest first: keep the first n_keep
+                package["versions"] = package["versions"][:n_keep]
+            result.append((package, zips[-1] if zips else None))
     return sorted(result, key=lambda r: r[0]["identifier"])
 
 
@@ -209,12 +238,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("base_url")
     s.add_argument("out", type=Path)
     s.add_argument("--name", default=DEFAULT_NAME)
+    s.add_argument("--keep", type=_keep_arg, default=None, metavar="N",
+                   help="list only the N newest versions of a package (default: all); a source's keep.txt wins")
     c = sub.add_parser("check-no-key")
     c.add_argument("paths", type=Path, nargs="+")
     args = ap.parse_args(argv)
     if args.cmd == "site":
         try:
-            files = site(collect(args.sources), args.base_url, datetime.now(UTC), args.name)
+            files = site(collect(args.sources, keep=args.keep), args.base_url, datetime.now(UTC), args.name)
         except SiteError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
