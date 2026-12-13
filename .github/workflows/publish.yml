@@ -31,10 +31,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}      # the plugin repositories are public
         run: |
           mkdir -p sources
-          sed 's/#.*//' sources.txt | grep -v -E '^\s*$' | while read -r repo ident; do
+          . tools/parse_source.sh      # parse_source_tokens: identifier and keep=N in either order
+          sed 's/#.*//' sources.txt | grep -v -E '^\s*$' | while read -r repo rest; do
+            parse_source_tokens $rest   # sets $ident and $keep (unquoted on purpose: split into tokens)
             dir="sources/${repo//\//__}"
             mkdir -p "$dir"
             if [ -n "$ident" ]; then echo "$ident" > "$dir/identifier.txt"; fi
+            if [ -n "$keep" ]; then echo "$keep" > "$dir/keep.txt"; fi
             for t in $(gh release list --repo "$repo" --limit 200 --exclude-drafts --json tagName --jq '.[].tagName'); do
               gh release download "$t" --repo "$repo" --pattern '*.pcm.json' --dir "$dir" --skip-existing || true
             done

@@ -1,5 +1,9 @@
-# The plugin repositories collected into the KiCad repository: "owner/repo [package identifier]" per line.
-# Each one attaches <package>.zip and <package>.zip.pcm.json to its GitHub releases.
-# The optional identifier keeps only releases of that package (GroundTruth's first releases used another one).
-afkiwers/GroundTruth io.github.afkiwers.groundtruth
-afkiwers/kicad-inventree-uploader
+# The plugin repositories collected into the KiCad repository, one per line:
+#   owner/repo [package identifier] [keep=N]
+# The optional tokens may come in either order.
+# Each repository attaches <package>.zip and <package>.zip.pcm.json to its GitHub releases.
+# - identifier: keeps only releases of that package (GroundTruth's first releases used another one).
+# - keep=N (N >= 1): KiCad lists only the N newest versions of the package; the GitHub releases stay untouched.
+#   Without it all versions are listed (the site builder's --keep N is the default for such lines).
+afkiwers/GroundTruth io.github.afkiwers.groundtruth keep=1
+afkiwers/kicad-inventree-uploader keep=1
