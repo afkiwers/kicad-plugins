@@ -1,0 +1,5 @@
+# The plugin repositories collected into the KiCad repository: "owner/repo [package identifier]" per line.
+# Each one attaches <package>.zip and <package>.zip.pcm.json to its GitHub releases.
+# The optional identifier keeps only releases of that package (GroundTruth's first releases used another one).
+afkiwers/GroundTruth io.github.afkiwers.groundtruth
+afkiwers/kicad-inventree-uploader

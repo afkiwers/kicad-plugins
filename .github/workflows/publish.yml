@@ -1,0 +1,68 @@
+name: Publish the KiCad repository
+
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [plugin-released]
+  schedule:
+    - cron: "17 3 * * *"       # fallback: picks up releases whose repository did not send plugin-released
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Collect every plugin's release entries
+        env:
+          GH_TOKEN: ${{ github.token }}      # the plugin repositories are public
+        run: |
+          mkdir -p sources
+          sed 's/#.*//' sources.txt | grep -v -E '^\s*$' | while read -r repo ident; do
+            dir="sources/${repo//\//__}"
+            mkdir -p "$dir"
+            if [ -n "$ident" ]; then echo "$ident" > "$dir/identifier.txt"; fi
+            for t in $(gh release list --repo "$repo" --limit 200 --exclude-drafts --json tagName --jq '.[].tagName'); do
+              gh release download "$t" --repo "$repo" --pattern '*.pcm.json' --dir "$dir" --skip-existing || true
+            done
+            newest=$(gh release list --repo "$repo" --limit 1 --exclude-drafts --json tagName --jq '.[0].tagName // empty')
+            if [ -n "$newest" ]; then
+              gh release download "$newest" --repo "$repo" --pattern '*-pcm.zip' --dir "$dir" --skip-existing || true
+            fi
+          done
+
+      - name: Build the site
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER}"
+          name="${GITHUB_REPOSITORY#*/}"
+          python tools/build_site.py site sources "https://${owner}.github.io/${name}" site
+
+      - name: Check that no private key is published
+        run: python tools/build_site.py check-no-key site sources
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
