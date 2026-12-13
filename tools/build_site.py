@@ -94,7 +94,7 @@ def collect(sources_dir: Path, warn=print) -> list[tuple[dict, Path | None]]:
         if not files:
             warn(f"warning: {folder.name}: no release entries, skipped")
             continue
-        only = folder / "identifier.txt"        # optional: keep one identifier (a repo's older releases used another)
+        only = folder / "identifier.txt"        # optional: keep one identifier (a repo's older releases used an older identifier)
         wanted = only.read_text(encoding="utf-8").strip() if only.is_file() else None
         by_id: dict[str, list[dict]] = {}
         for f in files:

@@ -32,14 +32,24 @@ GitHub Pages. It runs on demand, daily, and when a plugin repository sends the `
 2. Add one line `owner/repo` to `sources.txt` (optionally followed by a package identifier: only releases with that
    identifier are used). Package identifiers must be unique across the repositories; a duplicate fails the build.
 3. Optional, for an immediate rebuild after a release: in the plugin repository add the secret
-   `PLUGINS_DISPATCH_TOKEN`, a fine-grained personal access token for `afkiwers/kicad-plugins` with
-   *Actions: write* and *Contents: read*, and as the last step of its release workflow:
+   `PLUGINS_DISPATCH_TOKEN`, a fine-grained personal access token with repository access to
+   `afkiwers/kicad-plugins` only and the permission **Contents: Read and write** (GitHub lists
+   `POST /repos/{owner}/{repo}/dispatches` under "Contents", write). In its release workflow, the secret goes through
+   the job-level `env` (a step's own `env` is not reliably visible in its own `if`), and the last step is:
 
    ```yaml
-   - name: Tell the KiCad repository
-     env:
-       GH_TOKEN: ${{ secrets.PLUGINS_DISPATCH_TOKEN }}
-     run: gh api repos/afkiwers/kicad-plugins/dispatches -f event_type=plugin-released
+   jobs:
+     release:
+       env:
+         PLUGINS_DISPATCH_TOKEN: ${{ secrets.PLUGINS_DISPATCH_TOKEN }}
+       steps:
+         # ... build and upload the release ...
+         - name: Tell the KiCad repository
+           if: env.PLUGINS_DISPATCH_TOKEN != ''
+           continue-on-error: true
+           env:
+             GH_TOKEN: ${{ secrets.PLUGINS_DISPATCH_TOKEN }}
+           run: gh api repos/afkiwers/kicad-plugins/dispatches -f event_type=plugin-released
    ```
 
    Without it the daily run picks the release up.
